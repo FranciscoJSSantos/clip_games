@@ -365,7 +365,7 @@ export default function App() {
 
     setRenderStatus('processing');
     setRenderProgress(5);
-    setRenderLog('Carregando motor FFmpeg WebAssembly...');
+    setRenderLog('Preparando renderização...');
     setRenderError(null);
     setDownloadUrl(null);
 

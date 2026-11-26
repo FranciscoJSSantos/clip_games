@@ -26,9 +26,10 @@ export async function getFFmpeg(onLog) {
       });
     }
 
-    // Carrega o core do FFmpeg via CDN unpkg com toBlobURL
+    // Core single-thread: o @ffmpeg/core-mt 0.12.6 trava (deadlock) antes do primeiro quadro.
+    // Este caminho é só reserva; o render principal usa WebCodecs (webcodecsRenderer.js).
     const baseURL = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm';
-    
+
     try {
       await ffmpeg.load({
         coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, 'text/javascript'),
@@ -133,9 +134,26 @@ function buildInterpolateExpr(keyframes, field, defaultVal, origDim, startOffset
 }
 
 /**
+ * Renderização Client-Side: tenta WebCodecs (hardware, muito mais rápido) e cai
+ * para FFmpeg WebAssembly quando o navegador/arquivo não suporta.
+ */
+export async function renderVideoClientSide(params) {
+  // Carregado sob demanda para não pesar no bundle inicial
+  const { isWebCodecsSupported, renderWithWebCodecs } = await import('./webcodecsRenderer');
+  if (await isWebCodecsSupported()) {
+    try {
+      return await renderWithWebCodecs(params);
+    } catch (err) {
+      console.warn('[render] WebCodecs falhou, usando FFmpeg Wasm:', err);
+    }
+  }
+  return renderWithFFmpeg(params);
+}
+
+/**
  * Executa a renderização Client-Side usando FFmpeg WebAssembly
  */
-export async function renderVideoClientSide({
+async function renderWithFFmpeg({
   videoSource, // File, Blob ou URL
   options,
   metadata,
@@ -190,8 +208,8 @@ export async function renderVideoClientSide({
 
       filterComplex = 
         `[0:v]split=2[in_cam][in_game];` +
-        `[in_cam]crop=${camW}:${camH}:${camX}:${camY},scale=${OUT_W}:${hCamTarget}:force_original_aspect_ratio=increase,crop=${OUT_W}:${hCamTarget}[cam];` +
-        `[in_game]crop=${gameW}:${gameH}:${gameX}:${gameY},scale=${OUT_W}:${hGameTarget}:force_original_aspect_ratio=increase,crop=${OUT_W}:${hGameTarget}[game];` +
+        `[in_cam]crop=${camW}:${camH}:${camX}:${camY},scale=${OUT_W}:${hCamTarget}:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=${OUT_W}:${hCamTarget}[cam];` +
+        `[in_game]crop=${gameW}:${gameH}:${gameX}:${gameY},scale=${OUT_W}:${hGameTarget}:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=${OUT_W}:${hGameTarget}[game];` +
         `[cam][game]vstack${dividerLine}[vout]`;
 
     } else if (options.layoutMode === 'blur_fit') {
@@ -203,15 +221,15 @@ export async function renderVideoClientSide({
 
       if (options.bgStyle === 'black') {
         filterComplex = 
-          `[0:v]crop=${gw}:${gh}:${gx}:${gy},scale=${OUT_W}:-2[fg];` +
+          `[0:v]crop=${gw}:${gh}:${gx}:${gy},scale=${OUT_W}:-2:flags=fast_bilinear[fg];` +
           `color=black:s=${OUT_W}x${OUT_H}[bg];` +
           `[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]`;
       } else {
         // Otimização de Alta Velocidade: Faz o desfoque em resolução 1/4 (270x480) e redimensiona.
         // Isso reduz o processamento matemático em 94% e acelera a renderização em até 10x mantendo o efeito idêntico!
         filterComplex = 
-          `[0:v]crop=${gw}:${gh}:${gx}:${gy},scale=${OUT_W}:-2[fg];` +
-          `[0:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=12:1,scale=${OUT_W}:${OUT_H}:flags=bilinear[bg];` +
+          `[0:v]crop=${gw}:${gh}:${gx}:${gy},scale=${OUT_W}:-2:flags=fast_bilinear[fg];` +
+          `[0:v]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,boxblur=12:1,scale=${OUT_W}:${OUT_H}:flags=bilinear[bg];` +
           `[bg][fg]overlay=(W-w)/2:(H-h)/2[vout]`;
       }
 
@@ -223,7 +241,7 @@ export async function renderVideoClientSide({
       const gx = buildInterpolateExpr(options.gameKeyframes, 'x', box.x, origW, options.startTime || 0);
       const gy = buildInterpolateExpr(options.gameKeyframes, 'y', box.y, origH, options.startTime || 0);
 
-      filterComplex = `[0:v]crop=${gw}:${gh}:${gx}:${gy},scale=${OUT_W}:${OUT_H}:force_original_aspect_ratio=increase,crop=${OUT_W}:${OUT_H}[vout]`;
+      filterComplex = `[0:v]crop=${gw}:${gh}:${gx}:${gy},scale=${OUT_W}:${OUT_H}:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=${OUT_W}:${OUT_H}[vout]`;
     }
 
     // Argumentos do comando FFmpeg
@@ -244,7 +262,6 @@ export async function renderVideoClientSide({
     ffmpegArgs.push('-map', '0:a?'); // Preserva áudio se existir
     ffmpegArgs.push('-c:v', 'libx264');
     ffmpegArgs.push('-preset', 'ultrafast'); // Máxima velocidade no browser
-    ffmpegArgs.push('-tune', 'zerolatency');
     ffmpegArgs.push('-crf', '26');
     ffmpegArgs.push('-pix_fmt', 'yuv420p');
     ffmpegArgs.push('-c:a', 'aac');
