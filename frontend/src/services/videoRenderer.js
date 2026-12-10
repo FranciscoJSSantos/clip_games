@@ -208,8 +208,8 @@ async function renderWithFFmpeg({
 
       filterComplex = 
         `[0:v]split=2[in_cam][in_game];` +
-        `[in_cam]crop=${camW}:${camH}:${camX}:${camY},scale=${OUT_W}:${hCamTarget}:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=${OUT_W}:${hCamTarget}[cam];` +
-        `[in_game]crop=${gameW}:${gameH}:${gameX}:${gameY},scale=${OUT_W}:${hGameTarget}:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=${OUT_W}:${hGameTarget}[game];` +
+        `[in_cam]crop=${camW}:${camH}:${camX}:${camY},scale=${OUT_W}:${hCamTarget}:force_original_aspect_ratio=increase:flags=bicubic,crop=${OUT_W}:${hCamTarget}[cam];` +
+        `[in_game]crop=${gameW}:${gameH}:${gameX}:${gameY},scale=${OUT_W}:${hGameTarget}:force_original_aspect_ratio=increase:flags=bicubic,crop=${OUT_W}:${hGameTarget}[game];` +
         `[cam][game]vstack${dividerLine}[vout]`;
 
     } else if (options.layoutMode === 'blur_fit') {
@@ -221,14 +221,14 @@ async function renderWithFFmpeg({
 
       if (options.bgStyle === 'black') {
         filterComplex = 
-          `[0:v]crop=${gw}:${gh}:${gx}:${gy},scale=${OUT_W}:-2:flags=fast_bilinear[fg];` +
+          `[0:v]crop=${gw}:${gh}:${gx}:${gy},scale=${OUT_W}:-2:flags=bicubic[fg];` +
           `color=black:s=${OUT_W}x${OUT_H}[bg];` +
           `[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]`;
       } else {
         // Otimização de Alta Velocidade: Faz o desfoque em resolução 1/4 (270x480) e redimensiona.
         // Isso reduz o processamento matemático em 94% e acelera a renderização em até 10x mantendo o efeito idêntico!
         filterComplex = 
-          `[0:v]crop=${gw}:${gh}:${gx}:${gy},scale=${OUT_W}:-2:flags=fast_bilinear[fg];` +
+          `[0:v]crop=${gw}:${gh}:${gx}:${gy},scale=${OUT_W}:-2:flags=bicubic[fg];` +
           `[0:v]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,boxblur=12:1,scale=${OUT_W}:${OUT_H}:flags=bilinear[bg];` +
           `[bg][fg]overlay=(W-w)/2:(H-h)/2[vout]`;
       }
@@ -241,7 +241,7 @@ async function renderWithFFmpeg({
       const gx = buildInterpolateExpr(options.gameKeyframes, 'x', box.x, origW, options.startTime || 0);
       const gy = buildInterpolateExpr(options.gameKeyframes, 'y', box.y, origH, options.startTime || 0);
 
-      filterComplex = `[0:v]crop=${gw}:${gh}:${gx}:${gy},scale=${OUT_W}:${OUT_H}:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=${OUT_W}:${OUT_H}[vout]`;
+      filterComplex = `[0:v]crop=${gw}:${gh}:${gx}:${gy},scale=${OUT_W}:${OUT_H}:force_original_aspect_ratio=increase:flags=bicubic,crop=${OUT_W}:${OUT_H}[vout]`;
     }
 
     // Argumentos do comando FFmpeg
@@ -262,10 +262,10 @@ async function renderWithFFmpeg({
     ffmpegArgs.push('-map', '0:a?'); // Preserva áudio se existir
     ffmpegArgs.push('-c:v', 'libx264');
     ffmpegArgs.push('-preset', 'ultrafast'); // Máxima velocidade no browser
-    ffmpegArgs.push('-crf', '26');
+    ffmpegArgs.push('-crf', '19');
     ffmpegArgs.push('-pix_fmt', 'yuv420p');
     ffmpegArgs.push('-c:a', 'aac');
-    ffmpegArgs.push('-b:a', '128k');
+    ffmpegArgs.push('-b:a', '192k');
     ffmpegArgs.push(outputName);
 
     // Executa comando

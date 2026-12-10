@@ -6,7 +6,7 @@ import {
   ALL_FORMATS,
   Mp4OutputFormat,
   BufferTarget,
-  QUALITY_HIGH,
+  Quality,
   canEncodeVideo,
 } from 'mediabunny';
 
@@ -21,6 +21,27 @@ export async function isWebCodecsSupported() {
   } catch {
     return false;
   }
+}
+
+/**
+ * Qualidade constante (quantizer) onde o encoder suporta; senão, bitrate alto conforme o FPS.
+ * Os níveis prontos da biblioteca ignoram o FPS e, sem quantizer, caem em ~6 Mbps, insuficiente
+ * para gameplay em 1080x1920. O bitrate só é reduzido se o encoder recusar o valor.
+ */
+async function pickVideoQuality(videoTrack) {
+  let fps = 30;
+  try {
+    const stats = await videoTrack.computePacketStats(120);
+    if (stats.averagePacketRate > 0) fps = stats.averagePacketRate;
+  } catch {
+    // Sem estatísticas: assume 30 fps
+  }
+  const ideal = fps > 40 ? 24_000_000 : 16_000_000;
+  for (const bitrate of [ideal, 12_000_000]) {
+    const quality = new Quality({ quantizer: 20, bitrate });
+    if (await canEncodeVideo('avc', { width: OUT_W, height: OUT_H, quality })) return quality;
+  }
+  return new Quality('high');
 }
 
 /** Valor de um campo (em %) interpolado linearmente nos keyframes, no tempo da fonte. */
@@ -86,7 +107,7 @@ export async function renderWithWebCodecs({ videoSource, options, onProgress }) 
   const canvas = new OffscreenCanvas(OUT_W, OUT_H);
   const ctx = canvas.getContext('2d', { alpha: false });
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'medium';
+  ctx.imageSmoothingQuality = 'high';
 
   // Fundo desfocado: reduz para resolução mínima (o próprio downscale já desfoca) e amplia.
   const tiny = new OffscreenCanvas(68, 120);
@@ -160,7 +181,7 @@ export async function renderWithWebCodecs({ videoSource, options, onProgress }) 
       processedWidth: OUT_W,
       processedHeight: OUT_H,
       codec: 'avc',
-      quality: QUALITY_HIGH,
+      quality: await pickVideoQuality(videoTrack),
       forceTranscode: true,
     },
     // Áudio sem opções: copiado sem reencode quando possível; senão reencodado automaticamente.
